@@ -1,5 +1,6 @@
 package com.omnicommerce.paymentservice;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,14 +22,22 @@ public class Application {
     return payment;
   }
   @PostMapping("/api/v1/payment/authorize") public Payment authorize(@RequestBody AuthorizeRequest request) {
-    if (request.paymentId() == null || request.orderId() == null || request.reservationId() == null || request.reservationExpiresAt() == null)
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "paymentId, orderId, reservationId and reservationExpiresAt are required");
-    if (!request.reservationExpiresAt().isAfter(Instant.now()))
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "RESERVATION_EXPIRED: payment cannot be authorized");
-    Payment payment = new Payment(request.paymentId(), request.orderId(), request.reservationId(), "AUTHORIZED", Instant.now());
+    if (request.paymentId() == null || request.orderId() == null || request.fraudAssessment() == null)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "paymentId, orderId and fraudAssessment are required");
+    FraudAssessment fraud = request.fraudAssessment();
+    if (fraud.riskScore() < 0 || fraud.riskScore() > 100 || fraud.decision() == null)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid fraud assessment");
+    if ("BLOCK".equals(fraud.decision()))
+      throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FRAUD_BLOCKED: payment authorization denied");
+    if ("REVIEW".equals(fraud.decision()))
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "FRAUD_REVIEW_REQUIRED: payment is on hold");
+    if (!"APPROVE".equals(fraud.decision()))
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported fraud decision");
+    Payment payment = new Payment(request.paymentId(), request.orderId(), request.amount(), "AUTHORIZED", fraud.riskScore(), Instant.now());
     PAYMENTS.put(payment.paymentId(), payment);
     return payment;
   }
-  public record AuthorizeRequest(String paymentId, String orderId, String reservationId, Instant reservationExpiresAt) {}
-  public record Payment(String paymentId, String orderId, String reservationId, String status, Instant authorizedAt) {}
+  public record FraudAssessment(int riskScore, String riskLevel, String decision, Object reasons, String modelVersion) {}
+  public record AuthorizeRequest(String paymentId, String orderId, BigDecimal amount, FraudAssessment fraudAssessment) {}
+  public record Payment(String paymentId, String orderId, BigDecimal amount, String status, int fraudRiskScore, Instant authorizedAt) {}
 }

@@ -1,7 +1,8 @@
 package com.omnicommerce.orderservice;
 
-import java.time.Instant;
+import java.math.BigDecimal;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -20,22 +21,24 @@ public class Application {
     if (order == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found");
     return order;
   }
-  @PostMapping("/api/v1/order/{id}/reservation") public Order attachReservation(@PathVariable String id, @RequestBody ReservationRequest request) {
-    Order current = ORDERS.get(id);
-    if (current == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found");
-    if (request.reservationId() == null || request.expiresAt() == null || !request.expiresAt().isAfter(Instant.now()))
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Reservation is missing or already expired");
-    Order updated = new Order(id, current.status(), request.reservationId(), request.expiresAt());
-    ORDERS.put(id, updated);
-    return updated;
-  }
   @PostMapping("/api/v1/order") public Order create(@RequestBody CreateOrder request) {
-    if (request.orderId() == null || request.orderId().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "orderId is required");
-    Order order = new Order(request.orderId(), "CREATED", null, null);
-    ORDERS.put(order.orderId(), order);
+    if (request.customerId() == null || request.customerId().isBlank() || request.fraudAssessment() == null)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "customerId and fraudAssessment are required");
+    FraudAssessment fraud = request.fraudAssessment();
+    if (fraud.riskScore() < 0 || fraud.riskScore() > 100 || fraud.decision() == null)
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "fraudAssessment must contain riskScore 0-100 and decision");
+    String status = switch (fraud.decision()) {
+      case "BLOCK" -> "FRAUD_BLOCKED";
+      case "REVIEW" -> "FRAUD_REVIEW_REQUIRED";
+      case "APPROVE" -> "CONFIRMED";
+      default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown fraud decision");
+    };
+    String id = request.orderId() == null || request.orderId().isBlank() ? UUID.randomUUID().toString() : request.orderId();
+    Order order = new Order(id, request.customerId(), request.amount(), status, fraud);
+    ORDERS.put(id, order);
     return order;
   }
-  public record CreateOrder(String orderId) {}
-  public record ReservationRequest(String reservationId, Instant expiresAt) {}
-  public record Order(String orderId, String status, String reservationId, Instant reservationExpiresAt) {}
+  public record FraudAssessment(int riskScore, String riskLevel, String decision, Object reasons, String modelVersion) {}
+  public record CreateOrder(String orderId, String customerId, BigDecimal amount, FraudAssessment fraudAssessment) {}
+  public record Order(String orderId, String customerId, BigDecimal amount, String status, FraudAssessment fraudAssessment) {}
 }
