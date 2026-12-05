@@ -1,9 +1,7 @@
 package com.omnicommerce.orderservice;
 
-import java.math.BigDecimal;
-import java.util.List;
+import java.time.Instant;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -22,21 +20,22 @@ public class Application {
     if (order == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found");
     return order;
   }
+  @PostMapping("/api/v1/order/{id}/reservation") public Order attachReservation(@PathVariable String id, @RequestBody ReservationRequest request) {
+    Order current = ORDERS.get(id);
+    if (current == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found");
+    if (request.reservationId() == null || request.expiresAt() == null || !request.expiresAt().isAfter(Instant.now()))
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Reservation is missing or already expired");
+    Order updated = new Order(id, current.status(), request.reservationId(), request.expiresAt());
+    ORDERS.put(id, updated);
+    return updated;
+  }
   @PostMapping("/api/v1/order") public Order create(@RequestBody CreateOrder request) {
-    if (request.customerId() == null || request.customerId().isBlank() || request.items() == null || request.items().isEmpty())
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "customerId and at least one item are required");
-    BigDecimal total = BigDecimal.ZERO;
-    for (OrderItem item : request.items()) {
-      if (item.productId() == null || item.quantity() <= 0 || item.unitPrice() == null || item.priceVersion() <= 0)
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Each item requires productId, positive quantity, unitPrice and priceVersion");
-      total = total.add(item.unitPrice().multiply(BigDecimal.valueOf(item.quantity())));
-    }
-    String id = UUID.randomUUID().toString();
-    Order order = new Order(id, request.customerId(), request.items(), total, "CREATED");
-    ORDERS.put(id, order);
+    if (request.orderId() == null || request.orderId().isBlank()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "orderId is required");
+    Order order = new Order(request.orderId(), "CREATED", null, null);
+    ORDERS.put(order.orderId(), order);
     return order;
   }
-  public record OrderItem(String productId, int quantity, BigDecimal unitPrice, long priceVersion) {}
-  public record CreateOrder(String customerId, List<OrderItem> items) {}
-  public record Order(String id, String customerId, List<OrderItem> items, BigDecimal total, String status) {}
+  public record CreateOrder(String orderId) {}
+  public record ReservationRequest(String reservationId, Instant expiresAt) {}
+  public record Order(String orderId, String status, String reservationId, Instant reservationExpiresAt) {}
 }
